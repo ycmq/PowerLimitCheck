@@ -1,0 +1,60 @@
+name: Build PowerLimitCheck
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+
+      - name: Run core unit tests
+        run: |
+          make test
+          PLC_DUMP_JSON=1 ./build/test_core | sed '$d' | python3 -c "import json,sys; d=json.load(sys.stdin); assert 'verdict' in d and 'findings' in d; print('JSON OK:', d['verdict'])"
+
+      - name: Cross-compile portable Windows x64 EXE
+        run: |
+          make windows
+          ls -lh build/PowerLimitCheck.exe
+          file build/PowerLimitCheck.exe
+
+      - name: Verify zero non-system DLL dependencies
+        run: |
+          IMPORTS=$(x86_64-w64-mingw32-objdump -p build/PowerLimitCheck.exe | grep "DLL Name:" || true)
+          echo "$IMPORTS"
+          if echo "$IMPORTS" | grep -iE "libstdc\+\+|libgcc|libwinpthread"; then
+            echo "ERROR: Non-system MinGW runtime DLL dependency detected!"
+            exit 1
+          fi
+
+      - name: Upload portable Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PowerLimitCheck-win64
+          path: |
+            build/PowerLimitCheck.exe
+            README.md
+
+      - name: Create GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/PowerLimitCheck.exe
+          generate_release_notes: true
