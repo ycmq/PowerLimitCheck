@@ -385,4 +385,207 @@ WmiResult<int64_t> WmiConnection::ExecInstanceMethodUint32In(
     return res;
 }
 
+WmiStatus WmiConnection::ExecInstanceMethodUint32InNoOut(
+    const wchar_t* class_name,
+    const wchar_t* method_name,
+    const wchar_t* in_param_name,
+    uint32_t in_value) {
+    if (!services_) return WmiStatus::Error;
+
+    std::wstring wql = L"SELECT * FROM ";
+    wql += class_name;
+    auto objs = QueryObjects(wql.c_str());
+    if (!objs.ok() || objs.value.empty()) {
+        return objs.status;
+    }
+
+    IWbemClassObject* inst = objs.value[0];
+    VARIANT relpath;
+    VariantInit(&relpath);
+    HRESULT hr = inst->Get(L"__RELPATH", 0, &relpath, nullptr, nullptr);
+    if (FAILED(hr) || relpath.vt != VT_BSTR || !relpath.bstrVal) {
+        VariantClear(&relpath);
+        ReleaseObjects(objs.value);
+        return HrToStatus(hr);
+    }
+
+    BSTR class_bstr = SysAllocString(class_name);
+    IWbemClassObject* cls_obj = nullptr;
+    hr = services_->GetObject(class_bstr, 0, nullptr, &cls_obj, nullptr);
+    SysFreeString(class_bstr);
+    if (FAILED(hr) || !cls_obj) {
+        VariantClear(&relpath);
+        ReleaseObjects(objs.value);
+        return HrToStatus(hr);
+    }
+
+    BSTR method_bstr = SysAllocString(method_name);
+    IWbemClassObject* in_sig = nullptr;
+    hr = cls_obj->GetMethod(method_bstr, 0, &in_sig, nullptr);
+    cls_obj->Release();
+    if (FAILED(hr) || !in_sig) {
+        SysFreeString(method_bstr);
+        VariantClear(&relpath);
+        ReleaseObjects(objs.value);
+        return HrToStatus(hr);
+    }
+
+    IWbemClassObject* in_inst = nullptr;
+    hr = in_sig->SpawnInstance(0, &in_inst);
+    in_sig->Release();
+    if (FAILED(hr) || !in_inst) {
+        SysFreeString(method_bstr);
+        VariantClear(&relpath);
+        ReleaseObjects(objs.value);
+        return HrToStatus(hr);
+    }
+
+    VARIANT in_var;
+    VariantInit(&in_var);
+    in_var.vt = VT_I4;
+    in_var.lVal = static_cast<LONG>(in_value);
+    hr = in_inst->Put(in_param_name, 0, &in_var, 0);
+    VariantClear(&in_var);
+
+    if (FAILED(hr)) {
+        in_inst->Release();
+        SysFreeString(method_bstr);
+        VariantClear(&relpath);
+        ReleaseObjects(objs.value);
+        return HrToStatus(hr);
+    }
+
+    IWbemClassObject* out_obj = nullptr;
+    hr = services_->ExecMethod(relpath.bstrVal, method_bstr, 0, nullptr, in_inst, &out_obj, nullptr);
+    if (out_obj) out_obj->Release();
+    in_inst->Release();
+    SysFreeString(method_bstr);
+    VariantClear(&relpath);
+    ReleaseObjects(objs.value);
+    return HrToStatus(hr);
+}
+
+WmiResult<int64_t> WmiConnection::ExecInstanceMethodTwoUint32In(
+    const wchar_t* class_name,
+    const wchar_t* method_name,
+    const wchar_t* in_param1_name,
+    uint32_t in_value1,
+    const wchar_t* in_param2_name,
+    uint32_t in_value2,
+    const wchar_t* out_param_name) {
+    WmiResult<int64_t> res;
+    if (!services_) {
+        res.status = WmiStatus::Error;
+        return res;
+    }
+
+    std::wstring wql = L"SELECT * FROM ";
+    wql += class_name;
+    auto objs = QueryObjects(wql.c_str());
+    res.hr = objs.hr;
+    if (!objs.ok() || objs.value.empty()) {
+        res.status = objs.status;
+        return res;
+    }
+
+    IWbemClassObject* inst = objs.value[0];
+    VARIANT relpath;
+    VariantInit(&relpath);
+    HRESULT hr = inst->Get(L"__RELPATH", 0, &relpath, nullptr, nullptr);
+    if (FAILED(hr) || relpath.vt != VT_BSTR || !relpath.bstrVal) {
+        VariantClear(&relpath);
+        ReleaseObjects(objs.value);
+        res.hr = hr;
+        res.status = HrToStatus(hr);
+        return res;
+    }
+
+    BSTR class_bstr = SysAllocString(class_name);
+    IWbemClassObject* cls_obj = nullptr;
+    hr = services_->GetObject(class_bstr, 0, nullptr, &cls_obj, nullptr);
+    SysFreeString(class_bstr);
+    if (FAILED(hr) || !cls_obj) {
+        VariantClear(&relpath);
+        ReleaseObjects(objs.value);
+        res.hr = hr;
+        res.status = HrToStatus(hr);
+        return res;
+    }
+
+    BSTR method_bstr = SysAllocString(method_name);
+    IWbemClassObject* in_sig = nullptr;
+    hr = cls_obj->GetMethod(method_bstr, 0, &in_sig, nullptr);
+    cls_obj->Release();
+    if (FAILED(hr) || !in_sig) {
+        SysFreeString(method_bstr);
+        VariantClear(&relpath);
+        ReleaseObjects(objs.value);
+        res.hr = hr;
+        res.status = HrToStatus(hr);
+        return res;
+    }
+
+    IWbemClassObject* in_inst = nullptr;
+    hr = in_sig->SpawnInstance(0, &in_inst);
+    in_sig->Release();
+    if (FAILED(hr) || !in_inst) {
+        SysFreeString(method_bstr);
+        VariantClear(&relpath);
+        ReleaseObjects(objs.value);
+        res.hr = hr;
+        res.status = HrToStatus(hr);
+        return res;
+    }
+
+    VARIANT v1;
+    VariantInit(&v1);
+    v1.vt = VT_I4;
+    v1.lVal = static_cast<LONG>(in_value1);
+    hr = in_inst->Put(in_param1_name, 0, &v1, 0);
+    VariantClear(&v1);
+
+    if (SUCCEEDED(hr)) {
+        VARIANT v2;
+        VariantInit(&v2);
+        v2.vt = VT_I4;
+        v2.lVal = static_cast<LONG>(in_value2);
+        hr = in_inst->Put(in_param2_name, 0, &v2, 0);
+        VariantClear(&v2);
+    }
+
+    if (FAILED(hr)) {
+        in_inst->Release();
+        SysFreeString(method_bstr);
+        VariantClear(&relpath);
+        ReleaseObjects(objs.value);
+        res.hr = hr;
+        res.status = HrToStatus(hr);
+        return res;
+    }
+
+    IWbemClassObject* out_obj = nullptr;
+    hr = services_->ExecMethod(relpath.bstrVal, method_bstr, 0, nullptr, in_inst, &out_obj, nullptr);
+    in_inst->Release();
+    SysFreeString(method_bstr);
+    VariantClear(&relpath);
+    ReleaseObjects(objs.value);
+
+    res.hr = hr;
+    if (FAILED(hr) || !out_obj) {
+        if (out_obj) out_obj->Release();
+        res.status = HrToStatus(hr);
+        return res;
+    }
+
+    auto val = GetIntProp(out_obj, out_param_name);
+    out_obj->Release();
+    if (!val.has_value()) {
+        res.status = WmiStatus::NotFound;
+        return res;
+    }
+    res.status = WmiStatus::Ok;
+    res.value = *val;
+    return res;
+}
+
 } // namespace plc::win

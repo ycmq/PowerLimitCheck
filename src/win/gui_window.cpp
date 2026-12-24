@@ -1,4 +1,5 @@
 #include "gui_window.h"
+#include "power_apply.h"
 #include "scanner.h"
 #include "../core/report_format.h"
 
@@ -24,6 +25,7 @@ constexpr UINT WM_PLC_SCAN_DONE      = WM_APP + 1;
 constexpr UINT WM_PLC_LOAD_PROGRESS  = WM_APP + 2;
 constexpr UINT WM_PLC_LOAD_DONE      = WM_APP + 3;
 constexpr UINT WM_PLC_STATUS         = WM_APP + 4;
+constexpr UINT WM_PLC_APPLY_DONE     = WM_APP + 5;
 
 constexpr int IDC_LIST_FINDINGS = 2001;
 constexpr int IDC_EDIT_DETAILS  = 2002;
@@ -32,6 +34,7 @@ constexpr int IDC_BTN_LOAD      = 2011;
 constexpr int IDC_BTN_EXPORT    = 2012;
 constexpr int IDC_BTN_COPY      = 2013;
 constexpr int IDC_BTN_ADMIN     = 2014;
+constexpr int IDC_BTN_APPLY     = 2015;
 
 // Dark-slate palette
 constexpr COLORREF kBgWindow      = RGB(15, 23, 42);    // #0F172A
@@ -127,6 +130,7 @@ struct AppState {
     HWND edit_details = nullptr;
     HWND btn_rescan = nullptr;
     HWND btn_load = nullptr;
+    HWND btn_apply = nullptr;
     HWND btn_export = nullptr;
     HWND btn_copy = nullptr;
     HWND btn_admin = nullptr;
@@ -209,12 +213,14 @@ void DrawTextClipped(HDC hdc, const std::wstring& text, RECT r, COLORREF color, 
 void SetButtonsEnabled(AppState* st, bool enabled) {
     EnableWindow(st->btn_rescan, enabled);
     EnableWindow(st->btn_load, enabled);
+    EnableWindow(st->btn_apply, enabled && st->has_report);
     EnableWindow(st->btn_export, enabled && st->has_report);
     EnableWindow(st->btn_copy, enabled && st->has_report);
     bool show_admin = st->has_report ? !st->report.identity.is_admin : true;
     EnableWindow(st->btn_admin, enabled && show_admin);
     InvalidateRect(st->btn_rescan, nullptr, FALSE);
     InvalidateRect(st->btn_load, nullptr, FALSE);
+    InvalidateRect(st->btn_apply, nullptr, FALSE);
     InvalidateRect(st->btn_export, nullptr, FALSE);
     InvalidateRect(st->btn_copy, nullptr, FALSE);
     InvalidateRect(st->btn_admin, nullptr, FALSE);
@@ -330,6 +336,51 @@ void StartLoadProbe(AppState* st) {
     });
 }
 
+struct ApplyDonePayload {
+    ApplyPerformanceReport apply_report;
+    DiagnosticReport scan_report;
+};
+
+void StartApplyMaxPerf(AppState* st) {
+    if (st->busy || !st->has_report) return;
+
+    int choice = MessageBoxW(
+        st->hwnd,
+        L"Apply Max Performance mode now?\n\n"
+        L"This will:\n"
+        L"  • Set Windows base power plan to Balanced + Best Performance overlay\n"
+        L"  • Set AC Max CPU State = 100%, Boost = Aggressive, Cooling = Active\n"
+        L"  • Switch Lenovo (GameZone / EnergyDrv) or ASUS (ATKACPI) mode to Performance/Turbo if supported\n"
+        L"  • Wait 1.2s and automatically re-scan to verify if limits cleared\n\n"
+        L"(No BIOS settings or permanent driver files are modified.)",
+        L"Confirm Apply Max Performance",
+        MB_ICONQUESTION | MB_YESNO);
+    if (choice != IDYES) return;
+
+    st->JoinWorker();
+    st->busy = true;
+    st->progress_pct = -1;
+    st->status_text = L"Applying Max Performance mode and re-scanning...";
+    st->cancel_worker.store(false);
+    SetButtonsEnabled(st, false);
+    InvalidateRect(st->hwnd, nullptr, FALSE);
+
+    HWND hwnd = st->hwnd;
+    SystemIdentity identity = st->report.identity;
+    st->worker = std::thread([hwnd, identity]() {
+        auto* payload = new ApplyDonePayload();
+        payload->apply_report = ApplyMaxPerformanceMode(identity);
+        auto* s = new std::string("Waiting for firmware/OS power policy to settle, then re-scanning...");
+        PostMessageW(hwnd, WM_PLC_STATUS, 0, reinterpret_cast<LPARAM>(s));
+        Sleep(1200);
+        payload->scan_report = RunFullScan([hwnd](const char* msg) {
+            auto* m = new std::string(msg ? msg : "");
+            PostMessageW(hwnd, WM_PLC_STATUS, 0, reinterpret_cast<LPARAM>(m));
+        });
+        PostMessageW(hwnd, WM_PLC_APPLY_DONE, 0, reinterpret_cast<LPARAM>(payload));
+    });
+}
+
 void CopySummaryToClipboard(AppState* st) {
     if (!st->has_report) return;
     std::wstring text = Utf8ToWide(FormatTextReport(st->report));
@@ -411,15 +462,17 @@ void LayoutControls(AppState* st, int cw, int ch) {
 
     // Toolbar buttons
     int bx = pad;
-    int bw_rescan = st->S(96);
-    int bw_load   = st->S(152);
-    int bw_export = st->S(132);
-    int bw_copy   = st->S(118);
-    int bw_admin  = st->S(146);
+    int bw_rescan = st->S(82);
+    int bw_load   = st->S(118);
+    int bw_apply  = st->S(122);
+    int bw_export = st->S(84);
+    int bw_copy   = st->S(68);
+    int bw_admin  = st->S(138);
     int btn_h     = st->S(32);
 
     MoveWindow(st->btn_rescan, bx, y, bw_rescan, btn_h, TRUE); bx += bw_rescan + st->S(8);
     MoveWindow(st->btn_load,   bx, y, bw_load,   btn_h, TRUE); bx += bw_load   + st->S(8);
+    MoveWindow(st->btn_apply,  bx, y, bw_apply,  btn_h, TRUE); bx += bw_apply  + st->S(8);
     MoveWindow(st->btn_export, bx, y, bw_export, btn_h, TRUE); bx += bw_export + st->S(8);
     MoveWindow(st->btn_copy,   bx, y, bw_copy,   btn_h, TRUE);
     MoveWindow(st->btn_admin,  cw - pad - bw_admin, y, bw_admin, btn_h, TRUE);
@@ -577,6 +630,7 @@ void DrawOwnerButton(AppState* st, const DRAWITEMSTRUCT* dis) {
 
     bool accent_admin = (id == IDC_BTN_ADMIN && st->has_report && st->report.needs_admin_hint && !st->report.identity.is_admin);
     bool accent_load = (id == IDC_BTN_LOAD && !disabled);
+    bool accent_apply = (id == IDC_BTN_APPLY && !disabled);
 
     COLORREF fill = kBgSurface;
     COLORREF border = kBorderSubtle;
@@ -590,6 +644,10 @@ void DrawOwnerButton(AppState* st, const DRAWITEMSTRUCT* dis) {
         fill = pressed ? RGB(180, 83, 9) : RGB(120, 53, 15);
         border = kAccentAmber;
         fg = RGB(254, 243, 199);
+    } else if (accent_apply) {
+        fill = pressed ? RGB(4, 120, 87) : RGB(6, 78, 59);
+        border = kAccentEmerald;
+        fg = RGB(209, 250, 229);
     } else if (accent_load) {
         fill = pressed ? RGB(30, 64, 175) : RGB(23, 37, 84);
         border = kAccentBlue;
@@ -623,9 +681,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
             HINSTANCE hi = cs->hInstance;
             st->btn_rescan = CreateWindowW(L"BUTTON", L"Re-Scan", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(IDC_BTN_RESCAN), hi, nullptr);
-            st->btn_load   = CreateWindowW(L"BUTTON", L"Run 6s Load Probe", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(IDC_BTN_LOAD), hi, nullptr);
-            st->btn_export = CreateWindowW(L"BUTTON", L"Export Report...", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(IDC_BTN_EXPORT), hi, nullptr);
-            st->btn_copy   = CreateWindowW(L"BUTTON", L"Copy Summary", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(IDC_BTN_COPY), hi, nullptr);
+            st->btn_load   = CreateWindowW(L"BUTTON", L"6s Load Probe", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(IDC_BTN_LOAD), hi, nullptr);
+            st->btn_apply  = CreateWindowW(L"BUTTON", L"Apply Max Perf", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(IDC_BTN_APPLY), hi, nullptr);
+            st->btn_export = CreateWindowW(L"BUTTON", L"Export...", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(IDC_BTN_EXPORT), hi, nullptr);
+            st->btn_copy   = CreateWindowW(L"BUTTON", L"Copy", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(IDC_BTN_COPY), hi, nullptr);
             st->btn_admin  = CreateWindowW(L"BUTTON", L"Relaunch as Admin", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(IDC_BTN_ADMIN), hi, nullptr);
 
             st->list_findings = CreateWindowExW(
@@ -792,6 +851,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             switch (LOWORD(wp)) {
                 case IDC_BTN_RESCAN: StartScan(st); break;
                 case IDC_BTN_LOAD:   StartLoadProbe(st); break;
+                case IDC_BTN_APPLY:  StartApplyMaxPerf(st); break;
                 case IDC_BTN_EXPORT: ExportReportDialog(st); break;
                 case IDC_BTN_COPY:   CopySummaryToClipboard(st); break;
                 case IDC_BTN_ADMIN:  RelaunchAsAdmin(st); break;
@@ -857,6 +917,43 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             delete rep;
+            return 0;
+        }
+
+        case WM_PLC_APPLY_DONE: {
+            auto* payload = reinterpret_cast<ApplyDonePayload*>(lp);
+            if (st && payload) {
+                st->JoinWorker();
+                st->report = std::move(payload->scan_report);
+                st->has_report = true;
+                st->busy = false;
+                st->progress_pct = -1;
+                st->status_text = payload->apply_report.any_succeeded
+                                      ? L"Max Performance applied & re-scanned."
+                                      : L"Apply Max Perf finished — see details below.";
+                PopulateFindingsList(st);
+                SetButtonsEnabled(st, true);
+
+                std::string raw_summary = payload->apply_report.FormatSummary();
+                std::string crlf;
+                crlf.reserve(raw_summary.size() + 32);
+                for (char c : raw_summary) {
+                    if (c == '\n') crlf += "\r\n";
+                    else if (c != '\r') crlf += c;
+                }
+                SetWindowTextW(st->edit_details, Utf8ToWide(crlf).c_str());
+                InvalidateRect(hwnd, nullptr, FALSE);
+
+                if (payload->apply_report.any_access_denied && !st->report.identity.is_admin) {
+                    MessageBoxW(
+                        hwnd,
+                        L"One or more Windows or OEM power-mode writes returned Access Denied.\n\n"
+                        L"Click 'Relaunch as Admin' and try 'Apply Max Perf' again for full OEM WMI/driver access.",
+                        L"Administrator Privileges Recommended",
+                        MB_ICONINFORMATION | MB_OK);
+                }
+            }
+            delete payload;
             return 0;
         }
 

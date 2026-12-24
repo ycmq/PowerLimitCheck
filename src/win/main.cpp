@@ -1,4 +1,5 @@
 #include "gui_window.h"
+#include "power_apply.h"
 #include "scanner.h"
 #include "../core/report_format.h"
 
@@ -13,6 +14,7 @@ struct CliOptions {
     bool cli_mode = false;
     bool json = false;
     bool stress = false;
+    bool apply_max_perf = false;
     bool help = false;
     std::wstring export_path;
 };
@@ -33,6 +35,9 @@ CliOptions ParseArgs() {
         } else if (a == L"--stress") {
             opts.cli_mode = true;
             opts.stress = true;
+        } else if (a == L"--apply-max-perf") {
+            opts.cli_mode = true;
+            opts.apply_max_perf = true;
         } else if (a == L"--help" || a == L"-h" || a == L"/?") {
             opts.cli_mode = true;
             opts.help = true;
@@ -106,12 +111,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpC
             "PowerLimitCheck - Portable Lenovo & ASUS Manufacturer Power-Limit Detector\n"
             "\n"
             "Usage:\n"
-            "  PowerLimitCheck.exe                  Launch GUI\n"
-            "  PowerLimitCheck.exe --cli            Run scan and print text report\n"
-            "  PowerLimitCheck.exe --json           Run scan and print JSON report\n"
-            "  PowerLimitCheck.exe --stress         Include 6-second controlled CPU load probe\n"
-            "  PowerLimitCheck.exe --export <path>  Write report to file (.json -> JSON format)\n"
-            "  PowerLimitCheck.exe --help           Show this help\n"
+            "  PowerLimitCheck.exe                    Launch GUI\n"
+            "  PowerLimitCheck.exe --cli              Run scan and print text report\n"
+            "  PowerLimitCheck.exe --json             Run scan and print JSON report\n"
+            "  PowerLimitCheck.exe --stress           Include 6-second controlled CPU load probe\n"
+            "  PowerLimitCheck.exe --apply-max-perf   Opt-in: apply Best Performance / OEM Performance mode, then re-scan\n"
+            "  PowerLimitCheck.exe --export <path>    Write report to file (.json -> JSON format)\n"
+            "  PowerLimitCheck.exe --help             Show this help\n"
             "\n"
             "Exit codes:\n"
             "  0  FullPerformance or BalancedOemMode\n"
@@ -121,7 +127,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpC
         return 0;
     }
 
+    std::string apply_banner;
     plc::DiagnosticReport report = plc::win::RunFullScan();
+    if (opts.apply_max_perf) {
+        plc::win::ApplyPerformanceReport apply_rep = plc::win::ApplyMaxPerformanceMode(report.identity);
+        apply_banner = apply_rep.FormatSummary() + "\n============================================================\n\n";
+        Sleep(1200);
+        report = plc::win::RunFullScan();
+    }
     if (opts.stress) {
         report = plc::win::RunLoadProbeAndReanalyze(std::move(report));
     }
@@ -133,11 +146,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpC
         if (tail == L".json") export_json = true;
     }
 
-    std::string out = opts.json ? plc::FormatJsonReport(report) : plc::FormatTextReport(report);
+    std::string out = opts.json ? plc::FormatJsonReport(report) : (apply_banner + plc::FormatTextReport(report));
     WriteStdoutUtf8(out);
 
     if (!opts.export_path.empty()) {
-        std::string file_out = export_json ? plc::FormatJsonReport(report) : plc::FormatTextReport(report);
+        std::string file_out = export_json ? plc::FormatJsonReport(report) : (apply_banner + plc::FormatTextReport(report));
         if (!WriteFileUtf8(opts.export_path, file_out)) {
             return 1;
         }

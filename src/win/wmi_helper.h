@@ -79,6 +79,21 @@ public:
         uint32_t in_value,
         const wchar_t* out_param_name);
 
+    WmiStatus ExecInstanceMethodUint32InNoOut(
+        const wchar_t* class_name,
+        const wchar_t* method_name,
+        const wchar_t* in_param_name,
+        uint32_t in_value);
+
+    WmiResult<int64_t> ExecInstanceMethodTwoUint32In(
+        const wchar_t* class_name,
+        const wchar_t* method_name,
+        const wchar_t* in_param1_name,
+        uint32_t in_value1,
+        const wchar_t* in_param2_name,
+        uint32_t in_value2,
+        const wchar_t* out_param_name);
+
 private:
     static WmiStatus HrToStatus(HRESULT hr);
     IWbemServices* services_ = nullptr;

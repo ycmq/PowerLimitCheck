@@ -24,6 +24,7 @@ WIN_SRCS := \
 	src/win/asus_probe.cpp \
 	src/win/lenovo_probe.cpp \
 	src/win/load_probe.cpp \
+	src/win/power_apply.cpp \
 	src/win/scanner.cpp \
 	src/win/gui_window.cpp \
 	src/win/main.cpp

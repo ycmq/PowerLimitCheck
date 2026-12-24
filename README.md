@@ -5,7 +5,7 @@
 ## Key Properties
 
 - **Portable single EXE (`PowerLimitCheck.exe`)**: statically linked C++20 Win32 app with zero external runtime DLL dependencies (only built-in Windows system DLLs).
-- **Strictly read-only**: never issues ASUS `DEVS` writes, never invokes Lenovo `Set*` WMI methods, never sends mutating `EnergyDrv` IOCTLs, and installs no kernel driver.
+- **Read-only by default, opt-in Apply Max Performance**: scans are strictly read-only and install no kernel driver. When you explicitly click **Apply Max Perf** (with confirmation) or pass `--apply-max-perf`, it applies Windows Balanced + **Best Performance** overlay + unconstrained AC CPU policy (`PROCTHROTTLEMAX=100`, `PERFBOOSTMODE=2`, `SYSCOOLPOL=1`) and switches Lenovo (`LENOVO_GAMEZONE_DATA.SetSmartFanMode(3)` / `EnergyDrv`) or ASUS (`ATKACPI` `DEVS` / `AsusAtkWmi_WMNB`) to Performance/Turbo mode if supported, then automatically re-scans to verify whether the cap cleared. No BIOS settings are written.
 - **No UAC nag on launch**: runs as `asInvoker`, detects if Lenovo WMI or ASUS ATKACPI returned access denied, and offers a one-click **Relaunch as Admin** button.
 - **GUI + CLI modes**: double-click for a dark-slate Per-Monitor DPI-aware dashboard, or pass flags for scripting and automated diagnostics.
 
@@ -37,12 +37,13 @@
 ## CLI Usage
 
 ```text
-PowerLimitCheck.exe                  Launch GUI
-PowerLimitCheck.exe --cli            Run scan and print text report
-PowerLimitCheck.exe --json           Run scan and print JSON report
-PowerLimitCheck.exe --stress         Include 6-second controlled CPU load probe
-PowerLimitCheck.exe --export <path>  Write report to file (.json -> JSON format)
-PowerLimitCheck.exe --help           Show help
+PowerLimitCheck.exe                    Launch GUI
+PowerLimitCheck.exe --cli              Run scan and print text report
+PowerLimitCheck.exe --json             Run scan and print JSON report
+PowerLimitCheck.exe --stress           Include 6-second controlled CPU load probe
+PowerLimitCheck.exe --apply-max-perf   Opt-in: apply Best Performance / OEM Performance mode, then re-scan
+PowerLimitCheck.exe --export <path>    Write report to file (.json -> JSON format)
+PowerLimitCheck.exe --help             Show help
 ```
 
 ### Exit Codes
